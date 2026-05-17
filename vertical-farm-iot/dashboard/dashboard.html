@@ -1,0 +1,478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Vertical Farm Monitor</title>
+
+  <!-- MQTT -->
+  <script src="https://cdn.jsdelivr.net/npm/mqtt/dist/mqtt.min.js"></script>
+  <!-- CHART -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    :root{ --accent:#55d6be; --text:#202124; --muted:#9aa0a6; }
+    *{ box-sizing:border-box; }
+    body{
+      margin:0;
+      padding:25px;
+      font-family: "Segoe UI", system-ui, sans-serif;
+      background: linear-gradient(145deg,#08110e,#0d1714);
+      min-height:100vh;
+      color:white;
+    }
+    .container{ max-width:1600px; margin:auto; }
+    h1{
+      text-align:center;
+      font-size:3rem;
+      margin-bottom:10px;
+      color:#55d6be;
+    }
+    .status{
+      width:max-content;
+      margin:0 auto 35px auto;
+      background: rgba(85,214,190,0.15);
+      color:#55d6be;
+      padding: 12px 28px;
+      border-radius:999px;
+      font-weight:700;
+    }
+    .section-title{
+      color:#55d6be;
+      font-size:1.3rem;
+      font-weight:700;
+      margin:30px 0 20px 0;
+      padding-bottom:10px;
+      border-bottom:2px solid rgba(85,214,190,0.2);
+    }
+    .metrics{
+      display:grid;
+      grid-template-columns: repeat(auto-fit,minmax(160px,1fr));
+      gap:18px;
+      margin-bottom:30px;
+    }
+    .metric{
+      background: rgba(255,255,255,0.04);
+      backdrop-filter:blur(8px);
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius:20px;
+      padding:24px;
+      text-align:center;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.25);
+    }
+    .metric h3{
+      margin:0;
+      color:#9db8aa;
+      font-size:0.95rem;
+      font-weight:500;
+    }
+    .metric-value{
+      font-size:2.5rem;
+      font-weight:700;
+      margin-top:12px;
+      color:white;
+    }
+    .metric-unit{
+      color:#9db8aa;
+      margin-top:4px;
+      font-size:0.9rem;
+    }
+    .charts{
+      display:grid;
+      grid-template-columns: repeat(auto-fit, minmax(500px, 1fr));
+      gap:22px;
+      margin-bottom:30px;
+    }
+    .chart-card{
+      background:white;
+      border-radius:20px;
+      padding:24px;
+      height:360px;
+      position:relative;
+      overflow:hidden;
+      box-shadow: 0 15px 35px rgba(0,0,0,0.08);
+    }
+    .chart-label{
+      color:#9aa0a6;
+      font-size:13px;
+      font-weight:700;
+      letter-spacing:1px;
+      text-transform:uppercase;
+    }
+    .big-value{
+      color:#202124;
+      font-size:50px;
+      font-weight:700;
+      margin-top:6px;
+      margin-bottom:10px;
+    }
+    .chart-footer{
+      position:absolute;
+      bottom:18px;
+      left:24px;
+      right:24px;
+      color:#9aa0a6;
+      font-size:13px;
+    }
+    .live{ color:#55d6be; font-weight:700; }
+    canvas{ height:150px !important; }
+
+    .camera-section{
+      background: rgba(255,255,255,0.04);
+      border: 1px solid rgba(255,255,255,0.06);
+      border-radius:20px;
+      padding:30px;
+      backdrop-filter:blur(8px);
+      margin-bottom:30px;
+    }
+
+    #cameraStream{
+      width:100%;
+      max-width:800px;
+      border-radius:16px;
+      background:#000;
+      display:block;
+      margin:0 auto;
+      box-shadow: 0 15px 35px rgba(85,214,190,0.2);
+      min-height:300px;
+    }
+
+    .image-info{
+      text-align:center;
+      color:#9aa0a6;
+      margin-top:16px;
+      font-size:0.9rem;
+    }
+
+    .status-grid{
+      display:grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap:20px;
+      margin-top:20px;
+    }
+
+    .status-card{
+      background:rgba(255,255,255,0.04);
+      border:1px solid rgba(255,255,255,0.06);
+      border-radius:12px;
+      padding:16px;
+      text-align:center;
+    }
+
+    .status-label{
+      color:#9db8aa;
+      font-size:0.85rem;
+      text-transform:uppercase;
+      font-weight:600;
+      margin-bottom:8px;
+    }
+
+    .status-value{
+      color:#55d6be;
+      font-size:2rem;
+      font-weight:700;
+    }
+
+    .pulse{
+      animation: pulse 1s infinite;
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 0.8; }
+      50% { opacity: 1; }
+    }
+
+    @media(max-width:1200px){
+      .charts{ grid-template-columns: 1fr; }
+    }
+
+    footer{
+      text-align:center;
+      color:#5a6961;
+      font-size:0.85rem;
+      margin-top:40px;
+      padding-top:20px;
+      border-top:1px solid rgba(255,255,255,0.1);
+    }
+  </style>
+</head>
+
+<body>
+
+<div class="container">
+
+  <h1>🌱 Vertical Farm Monitor</h1>
+
+  <div class="status" id="status">● Connecting to MQTT...</div>
+
+  <!-- LIVE METRICS -->
+  <h2 class="section-title">📊 Live Sensor Data</h2>
+  <div class="metrics">
+    <div class="metric">
+      <h3>🌡 Temperature</h3>
+      <div class="metric-value" id="temp">--</div>
+      <div class="metric-unit">°C</div>
+    </div>
+    <div class="metric">
+      <h3>💧 Humidity</h3>
+      <div class="metric-value" id="hum">--</div>
+      <div class="metric-unit">%</div>
+    </div>
+    <div class="metric">
+      <h3>📊 Pressure</h3>
+      <div class="metric-value" id="pres">--</div>
+      <div class="metric-unit">hPa</div>
+    </div>
+    <div class="metric">
+      <h3>☀ Light</h3>
+      <div class="metric-value" id="light">--</div>
+      <div class="metric-unit">%</div>
+    </div>
+    <div class="metric">
+      <h3>🌱 Soil Moisture</h3>
+      <div class="metric-value" id="moist">--</div>
+      <div class="metric-unit">%</div>
+    </div>
+  </div>
+
+  <!-- SENSOR CHARTS -->
+  <h2 class="section-title">📈 Sensor Trends (Last 20 Readings)</h2>
+  <div class="charts">
+
+    <div class="chart-card">
+      <div class="chart-label">TEMPERATURE</div>
+      <div class="big-value"><span id="tempMini">0</span>°C</div>
+      <canvas id="tempChart"></canvas>
+      <div class="chart-footer">Last 20 readings · <span class="live">● LIVE</span></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-label">HUMIDITY</div>
+      <div class="big-value"><span id="humMini">0</span>%</div>
+      <canvas id="humChart"></canvas>
+      <div class="chart-footer">Last 20 readings · <span class="live">● LIVE</span></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-label">PRESSURE</div>
+      <div class="big-value"><span id="presMini">0</span>hPa</div>
+      <canvas id="presChart"></canvas>
+      <div class="chart-footer">Last 20 readings · <span class="live">● LIVE</span></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-label">LIGHT INTENSITY</div>
+      <div class="big-value"><span id="lightMini">0</span>%</div>
+      <canvas id="lightChart"></canvas>
+      <div class="chart-footer">Last 20 readings · <span class="live">● LIVE</span></div>
+    </div>
+
+    <div class="chart-card">
+      <div class="chart-label">SOIL MOISTURE</div>
+      <div class="big-value"><span id="moistMini">0</span>%</div>
+      <canvas id="moistureChart"></canvas>
+      <div class="chart-footer">Last 20 readings · <span class="live">● LIVE</span></div>
+    </div>
+
+  </div>
+
+  <!-- LIVE CAMERA STREAM -->
+  <h2 class="section-title">📹 Live Camera Stream</h2>
+  <div class="camera-section">
+    <img id="cameraStream" alt="Live camera stream from ESP32-CAM"/>
+    <div class="image-info">
+      <span class="pulse">● Live MJPEG stream from ESP32-CAM</span>
+      <br/><small>Camera IP: <span id="cameraIp">192.168.5.114</span></small>
+    </div>
+
+    <!-- STATUS CARDS -->
+    <div class="status-grid">
+      <div class="status-card">
+        <div class="status-label">💧 Pump</div>
+        <div class="status-value" id="pumpStatus">IDLE</div>
+      </div>
+      <div class="status-card">
+        <div class="status-label">🌱 Threshold</div>
+        <div class="status-value">30<span style="font-size:0.6em;">%</span></div>
+      </div>
+      <div class="status-card">
+        <div class="status-label">📸 Stream</div>
+        <div class="status-value" style="font-size:1.5rem;">LIVE</div>
+      </div>
+    </div>
+  </div>
+
+  <footer>
+    Vertical Farm IoT System · Final Year BEng Project · 2026
+  </footer>
+
+</div>
+
+<script>
+  // ========================================
+  // CAMERA IP — set this to your ESP32-CAM's IP address.
+  //
+  // To find your camera's IP:
+  //   1. Open Arduino Serial Monitor at 115200 baud
+  //   2. Reset the ESP32-CAM
+  //   3. Look for a line like: "ESP32-CAM Stream Ready! Open: http://192.168.X.X/stream"
+  //   4. Replace the value below with that IP.
+  //
+  // Note: Your laptop / phone running this dashboard must be on the
+  // SAME WiFi network as the ESP32-CAM for the live stream to load.
+  // ========================================
+  const CAMERA_IP = "192.168.5.114";
+
+  let client;
+  let latestTemp = 0, latestHum = 0, latestPres = 0, latestLight = 0;
+  const timeLabels = [];
+  const tempData = [], humData = [], presData = [], lightData = [], moistureData = [];
+  let tempChart, humChart, presChart, lightChart, moistureChart;
+  let pumpResetTimeout;
+  const MAX_POINTS = 20;
+
+  function connectMQTT(){
+    client = mqtt.connect('wss://broker.hivemq.com:8884/mqtt');
+
+    client.on('connect', () => {
+      const s = document.getElementById('status');
+      s.classList.remove('error');
+      s.innerHTML = '● Connected to MQTT';
+      client.subscribe('farm/sensor/#');
+      client.subscribe('farm/pump/#');
+    });
+
+    client.on('message', (topic, message) => {
+      const msgStr = message.toString().trim();
+      const val = parseFloat(msgStr);
+
+      if(topic === 'farm/pump/status') {
+        document.getElementById('pumpStatus').textContent = message.toString();
+        clearTimeout(pumpResetTimeout);
+        pumpResetTimeout = setTimeout(() => {
+          document.getElementById('pumpStatus').textContent = 'IDLE';
+        }, 10000);
+        return;
+      }
+
+      if (isNaN(val)) return;
+
+      if(topic === 'farm/sensor/temperature') {
+        latestTemp = val;
+        document.getElementById('temp').textContent = val.toFixed(1);
+        document.getElementById('tempMini').textContent = val.toFixed(1);
+      }
+
+      if(topic === 'farm/sensor/humidity') {
+        latestHum = val;
+        document.getElementById('hum').textContent = val.toFixed(1);
+        document.getElementById('humMini').textContent = val.toFixed(1);
+      }
+
+      if(topic === 'farm/sensor/pressure') {
+        latestPres = val;
+        document.getElementById('pres').textContent = val.toFixed(1);
+        document.getElementById('presMini').textContent = val.toFixed(1);
+      }
+
+      if(topic === 'farm/sensor/light') {
+        latestLight = val;
+        document.getElementById('light').textContent = val;
+        document.getElementById('lightMini').textContent = val;
+      }
+
+      if(topic === 'farm/sensor/moisture') {
+        document.getElementById('moist').textContent = val;
+        document.getElementById('moistMini').textContent = val;
+
+        const now = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+        timeLabels.push(now);
+        tempData.push(latestTemp);
+        humData.push(latestHum);
+        presData.push(latestPres);
+        lightData.push(latestLight);
+        moistureData.push(val);
+
+        if(timeLabels.length > MAX_POINTS){
+          timeLabels.shift();
+          tempData.shift();
+          humData.shift();
+          presData.shift();
+          lightData.shift();
+          moistureData.shift();
+        }
+
+        tempChart.update();
+        humChart.update();
+        presChart.update();
+        lightChart.update();
+        moistureChart.update();
+      }
+    });
+  }
+
+  function createChart(canvasId, dataArray, color){
+    const ctx = document.getElementById(canvasId).getContext('2d');
+    const gradient = ctx.createLinearGradient(0,0,0,200);
+    gradient.addColorStop(0, color + '70');
+    gradient.addColorStop(1, color + '05');
+
+    return new Chart(ctx, {
+      type:'line',
+      data:{
+        labels:timeLabels,
+        datasets:[{
+          data:dataArray,
+          borderColor: color,
+          backgroundColor:gradient,
+          fill:true,
+          borderWidth:3,
+          pointRadius:0,
+          tension:0.4
+        }]
+      },
+      options:{
+        responsive:true,
+        maintainAspectRatio:false,
+        plugins:{
+          legend:{ display:false },
+          tooltip:{
+            enabled:true,
+            backgroundColor:'#fff',
+            titleColor:'#111',
+            bodyColor:'#111',
+            borderColor:'#ddd',
+            borderWidth:1
+          }
+        },
+        scales:{
+          x:{ display:false, grid:{display:false}, border:{display:false} },
+          y:{ display:false, grid:{display:false}, border:{display:false} }
+        }
+      }
+    });
+  }
+
+  window.onload = () => {
+    // Set up charts
+    tempChart = createChart('tempChart', tempData, '#FF6B6B');
+    humChart = createChart('humChart', humData, '#4ECDC4');
+    presChart = createChart('presChart', presData, '#45B7D1');
+    lightChart = createChart('lightChart', lightData, '#FFA502');
+    moistureChart = createChart('moistureChart', moistureData, '#55d6be');
+
+    // Connect to MQTT
+    connectMQTT();
+
+    // Load the live MJPEG stream from ESP32-CAM
+    // This points at /stream — the endpoint your working camera firmware exposes
+    const streamImg = document.getElementById('cameraStream');
+    streamImg.src = `http://${CAMERA_IP}/stream`;
+
+    // Show the camera IP in the info panel
+    document.getElementById('cameraIp').textContent = CAMERA_IP;
+  };
+</script>
+
+</body>
+</html>
